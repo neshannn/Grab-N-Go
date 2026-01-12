@@ -2,18 +2,17 @@ import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { orderAPI } from "../services/api";
 import { useToast } from "./ToastProvider";
+import EsewaPayment from "./EsewaPayment";
 import "./Cart.css";
 
 function Cart({ cart, onUpdateQuantity, onRemove, onClearCart }) {
   const [paymentMethod, setPaymentMethod] = useState("cash");
-  const [specialInstructions, setSpecialInstructions] = useState("");
-
-  // --- NEW: State for scheduling ---
-  const [orderType, setOrderType] = useState("asap"); // 'asap' or 'scheduled'
+  const [specialInstructions] = useState("");
+  const [orderType, setOrderType] = useState("asap");
   const [scheduledTime, setScheduledTime] = useState("");
-  // --------------------------------
-
   const [loading, setLoading] = useState(false);
+  const [orderSuccess, setOrderSuccess] = useState(null); // New state to hold created order details
+
   const navigate = useNavigate();
   const { showToast } = useToast();
 
@@ -21,13 +20,11 @@ function Cart({ cart, onUpdateQuantity, onRemove, onClearCart }) {
     return cart.reduce((total, item) => total + item.price * item.quantity, 0);
   };
 
-  // --- NEW: Helper to get current date/time for min attribute ---
   const getMinDateTime = () => {
     const now = new Date();
     now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
     return now.toISOString().slice(0, 16);
   };
-  // -----------------------------------------------------------
 
   const handlePlaceOrder = async () => {
     if (cart.length === 0) {
@@ -35,78 +32,58 @@ function Cart({ cart, onUpdateQuantity, onRemove, onClearCart }) {
       return;
     }
 
-    // --- NEW: Validation for Scheduled Time ---
-    if (orderType === "scheduled") {
-      if (!scheduledTime) {
-        showToast("Please select a time for your order", "error");
-        return;
-      }
-      const selectedDate = new Date(scheduledTime);
-      const now = new Date();
-      if (selectedDate < now) {
-        showToast("Please select a future time", "error");
-        return;
-      }
+    if (orderType === "scheduled" && !scheduledTime) {
+      showToast("Please select a scheduled time", "error");
+      return;
     }
-    // ------------------------------------------
+
+    const orderData = {
+      items: cart.map((item) => ({
+        item_id: item.item_id,
+        quantity: item.quantity,
+        price: item.price,
+      })),
+      total_amount: calculateTotal(),
+      payment_method: paymentMethod,
+      special_instructions: specialInstructions,
+      order_type: orderType,
+      scheduled_at: orderType === "scheduled" ? scheduledTime : null,
+    };
 
     setLoading(true);
-
     try {
-      const orderData = {
-        items: cart.map((item) => ({
-          item_id: item.item_id,
-          quantity: item.quantity,
-          price: item.price,
-        })),
-        payment_method: paymentMethod,
-        special_instructions: specialInstructions,
-        // --- NEW: Add scheduling data to payload ---
-        order_type: orderType,
-        scheduled_at: orderType === "scheduled" ? scheduledTime : null,
-        // -------------------------------------------
-      };
-
       const response = await orderAPI.createOrder(orderData);
-      showToast(
-        `Order placed successfully! #${response.data.orderNumber}`,
-        "success"
-      );
-      onClearCart();
-      navigate("/orders");
+
+      // If Esewa (card) is selected, don't navigate yet. Show the payment button.
+      if (paymentMethod === "card") {
+        setOrderSuccess(response.data.order);
+        onClearCart();
+        showToast(
+          "Order placed! Please complete your eSewa payment.",
+          "success"
+        );
+      } else {
+        // For Cash, navigate immediately
+        onClearCart();
+        showToast("Order placed successfully!", "success");
+        navigate("/orders");
+      }
     } catch (err) {
-      showToast(
-        err.response?.data?.error || "Failed to place order. Please try again.",
-        "error"
-      );
+      showToast(err.response?.data?.error || "Failed to place order", "error");
     } finally {
       setLoading(false);
     }
   };
 
-  const confirmRemove = (itemId) => {
-    if (window.confirm("Remove this item from cart?")) {
-      onRemove(itemId);
-      showToast("Item removed from cart", "info");
-    }
-  };
-
-  const confirmClear = () => {
-    if (window.confirm("Clear all items from cart?")) {
-      onClearCart();
-      showToast("Cart cleared", "info");
-    }
-  };
-
-  if (cart.length === 0) {
+  if (cart.length === 0 && !orderSuccess) {
     return (
       <div className="cart-container">
+        <h1>Your Cart</h1>
         <div className="empty-cart">
           <h2>Your cart is empty</h2>
-          <p>Add some delicious items from our menu!</p>
           <button
             onClick={() => navigate("/menu")}
-            className="continue-shopping-btn"
+            className="back-to-menu-btn"
           >
             Browse Menu
           </button>
@@ -117,156 +94,134 @@ function Cart({ cart, onUpdateQuantity, onRemove, onClearCart }) {
 
   return (
     <div className="cart-container">
-      <h1>Your Cart</h1>
-
+      <h1>{orderSuccess ? "Order Confirmed" : "Your Cart"}</h1>
       <div className="cart-content">
         <div className="cart-items">
-          {cart.map((item) => (
-            <div key={item.item_id} className="cart-item">
-              <div className="cart-item-image">
-                {item.image_url ? (
-                  <img src={item.image_url} alt={item.item_name} />
-                ) : (
-                  <div className="placeholder-image">🍽️</div>
-                )}
+          {orderSuccess ? (
+            <div className="order-success-card">
+              <div className="success-icon">✅</div>
+              <h2>Order # {orderSuccess.order_number}</h2>
+              <p>
+                Your order has been recorded. Please finish the payment to
+                notify the kitchen.
+              </p>
+              <div className="payment-action-box">
+                <EsewaPayment
+                  order={{
+                    order_number: orderSuccess.order_number,
+                    total_price:
+                      orderSuccess.total_price || orderSuccess.total_amount,
+                  }}
+                />
               </div>
-
-              <div className="cart-item-details">
-                <h3>{item.item_name}</h3>
-                <p className="cart-item-price">Rs {item.price}</p>
-              </div>
-
-              <div className="cart-item-quantity">
-                <button
-                  onClick={() =>
-                    onUpdateQuantity(item.item_id, item.quantity - 1)
-                  }
-                  className="quantity-btn"
-                >
-                  -
-                </button>
-                <span>{item.quantity}</span>
-                <button
-                  onClick={() =>
-                    onUpdateQuantity(item.item_id, item.quantity + 1)
-                  }
-                  className="quantity-btn"
-                >
-                  +
-                </button>
-              </div>
-
-              <div className="cart-item-subtotal">
-                <p>Rs {(item.price * item.quantity).toFixed(2)}</p>
-              </div>
-
               <button
-                onClick={() => confirmRemove(item.item_id)}
-                className="remove-btn"
+                onClick={() => navigate("/orders")}
+                className="secondary-link"
               >
-                ✕
+                View All My Orders
               </button>
             </div>
-          ))}
+          ) : (
+            cart.map((item) => (
+              <div key={item.item_id} className="cart-item">
+                <div className="item-info">
+                  <h3>{item.item_name}</h3>
+                  <p className="item-price">Rs {item.price}</p>
+                </div>
+                <div className="item-actions">
+                  <div className="quantity-controls">
+                    <button
+                      onClick={() =>
+                        onUpdateQuantity(item.item_id, item.quantity - 1)
+                      }
+                    >
+                      -
+                    </button>
+                    <span>{item.quantity}</span>
+                    <button
+                      onClick={() =>
+                        onUpdateQuantity(item.item_id, item.quantity + 1)
+                      }
+                    >
+                      +
+                    </button>
+                  </div>
+                  <button
+                    className="remove-btn"
+                    onClick={() => onRemove(item.item_id)}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
         </div>
 
-        <div className="cart-summary">
-          <h2>Order Summary</h2>
-
-          <div className="summary-row">
-            <span>Subtotal:</span>
-            <span>Rs{calculateTotal().toFixed(2)}</span>
-          </div>
-
-          <div className="summary-row total">
-            <span>Total:</span>
-            <span>Rs{calculateTotal().toFixed(2)}</span>
-          </div>
-
-          {/* --- NEW: Order Timing Section --- */}
-
-          <div className="order-timing-section">
-            <label>When would you like your order?</label>
-            <div className="timing-options">
-              <label
-                className={`radio-label ${
-                  orderType === "asap" ? "selected" : ""
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="orderType"
-                  value="asap"
-                  checked={orderType === "asap"}
-                  onChange={(e) => setOrderType(e.target.value)}
-                />
-                ASAP (Standard Delivery)
-              </label>
-
-              <label
-                className={`radio-label ${
-                  orderType === "scheduled" ? "selected" : ""
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="orderType"
-                  value="scheduled"
-                  checked={orderType === "scheduled"}
-                  onChange={(e) => setOrderType(e.target.value)}
-                />
-                Schedule for Later
-              </label>
+        {!orderSuccess && (
+          <div className="cart-summary">
+            <h2>Summary</h2>
+            <div className="summary-row">
+              <span>Total:</span>
+              <span className="total-amount">Rs {calculateTotal()}</span>
             </div>
 
-            {orderType === "scheduled" && (
-              <div className="schedule-input-container">
-                <label>Select Time:</label>
-                <input
-                  type="datetime-local"
-                  value={scheduledTime}
-                  min={getMinDateTime()}
-                  onChange={(e) => setScheduledTime(e.target.value)}
-                  className="time-picker"
-                />
+            <div className="order-type-selection">
+              <label>Order Timing:</label>
+              <div className="radio-group">
+                <label className="radio-label">
+                  <input
+                    type="radio"
+                    value="asap"
+                    checked={orderType === "asap"}
+                    onChange={() => setOrderType("asap")}
+                  />
+                  ASAP
+                </label>
+                <label className="radio-label">
+                  <input
+                    type="radio"
+                    value="scheduled"
+                    checked={orderType === "scheduled"}
+                    onChange={() => setOrderType("scheduled")}
+                  />
+                  Schedule
+                </label>
               </div>
-            )}
-          </div>
-          {/* --------------------------------- */}
+              {orderType === "scheduled" && (
+                <div className="schedule-input-container">
+                  <label>Select Time:</label>
+                  <input
+                    type="datetime-local"
+                    value={scheduledTime}
+                    min={getMinDateTime()}
+                    onChange={(e) => setScheduledTime(e.target.value)}
+                    className="time-picker"
+                  />
+                </div>
+              )}
+            </div>
 
-          <div className="payment-method">
-            <label>Payment Method:</label>
-            <select
-              value={paymentMethod}
-              onChange={(e) => setPaymentMethod(e.target.value)}
+            <div className="payment-method">
+              <label>Payment Method:</label>
+              <select
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value)}
+              >
+                <option value="cash">Cash</option>
+                <option value="card">Esewa</option>
+              </select>
+            </div>
+
+            <button
+              onClick={handlePlaceOrder}
+              className="place-order-btn"
+              disabled={loading}
             >
-              <option value="cash">Cash</option>
-              <option value="card">Esewa</option>
-            </select>
+              {loading ? "Placing Order..." : "Place Order"}
+            </button>
           </div>
-
-          <div className="special-instructions">
-            <label>Special Instructions:</label>
-            <textarea
-              value={specialInstructions}
-              onChange={(e) => setSpecialInstructions(e.target.value)}
-              placeholder="Any special requests?"
-              rows="3"
-            />
-          </div>
-
-          <button
-            onClick={handlePlaceOrder}
-            className="place-order-btn"
-            disabled={loading}
-          >
-            {loading ? "Placing Order..." : "Place Order"}
-          </button>
-
-          <button onClick={confirmClear} className="clear-cart-btn">
-            Clear Cart
-          </button>
-        </div>
+        )}
       </div>
     </div>
   );

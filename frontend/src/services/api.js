@@ -1,17 +1,17 @@
-import axios from 'axios';
+import axios from "axios";
 
-const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000';
+const API_URL = process.env.REACT_APP_API_URL || "http://localhost:5000";
 
 const api = axios.create({
   baseURL: API_URL,
   headers: {
-    'Content-Type': 'application/json',
+    "Content-Type": "application/json",
   },
 });
 
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('token');
+    const token = localStorage.getItem("token");
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -26,76 +26,79 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 401) {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-      window.location.href = '/login';
+      localStorage.removeItem("token");
+      localStorage.removeItem("user");
+      window.location.href = "/login";
     }
     return Promise.reject(error);
   }
 );
 
 export const authAPI = {
-  register: (userData) => api.post('/api/auth/register', userData),
-  login: (credentials) => api.post('/api/auth/login', credentials),
-  getCurrentUser: () => api.get('/api/auth/me'),
+  register: (userData) => api.post("/api/auth/register", userData),
+  login: (credentials) => api.post("/api/auth/login", credentials),
+  getCurrentUser: () => api.get("/api/auth/me"),
 };
 
 export const menuAPI = {
-  getAllItems: () => api.get('/api/menu'),
+  getAllItems: () => api.get("/api/menu"),
   getItemById: (id) => api.get(`/api/menu/${id}`),
 
   uploadImage: (imageFormData) => {
-    return api.post('/api/upload/image', imageFormData, {
+    return api.post("/api/upload/image", imageFormData, {
       headers: {
-        'Content-Type': 'multipart/form-data',
+        "Content-Type": "multipart/form-data",
       },
     });
   },
 
-  addItem: (itemData) => api.post('/api/menu', itemData),
+  addItem: (itemData) => api.post("/api/menu", itemData),
   updateItem: (id, itemData) => api.put(`/api/menu/${id}`, itemData),
   deleteItem: (id) => api.delete(`/api/menu/${id}`),
 };
 
 export const categoryAPI = {
-  getAllCategories: () => api.get('/api/categories'),
+  getAllCategories: () => api.get("/api/categories"),
 
   addCategory: (categoryData) => {
     if (!categoryData.category_name?.trim()) {
-      return Promise.reject(new Error('Category name is required'));
+      return Promise.reject(new Error("Category name is required"));
     }
-    
-    return api.post('/api/categories', {
+
+    return api.post("/api/categories", {
       category_name: categoryData.category_name.trim(),
-      is_active: categoryData.is_active !== false
+      is_active: categoryData.is_active !== false,
     });
   },
-  
+
   updateCategory: (id, categoryData) => {
     const payload = {
       category_name: categoryData.category_name?.trim(),
-      is_active: categoryData.is_active !== false
+      is_active: categoryData.is_active !== false,
     };
-    
+
     return api.put(`/api/categories/${id}`, payload);
   },
-  getAllAdminCategories: () => api.get('/api/admin/categories'),
+  getAllAdminCategories: () => api.get("/api/admin/categories"),
 };
 
 export const orderAPI = {
-  createOrder: (orderData) => api.post('/api/orders', orderData),
-  
+  createOrder: (orderData) => api.post("/api/orders", orderData),
+
   getMyOrders: async (page = 1) => {
     try {
       const response = await api.get(`/api/orders?page=${page}`);
       return response;
     } catch (error) {
-      console.error('Failed to fetch orders:', error);
+      console.error("Failed to fetch orders:", error);
       throw error;
     }
   },
-  
+
   getOrderById: (id) => api.get(`/api/orders/${id}`),
+  updateOrderStatusToReady: (orderId) => {
+    return api.put(`/api/orders/${orderId}/ready`);
+  },
 };
 
 export const adminAPI = {
@@ -104,11 +107,11 @@ export const adminAPI = {
       const response = await api.get(`/api/admin/orders?page=${page}`);
       return response;
     } catch (error) {
-      console.error('Failed to fetch admin orders:', error);
+      console.error("Failed to fetch admin orders:", error);
       throw error;
     }
   },
-  
+
   getOrderDetails: async (orderId) => {
     try {
       const response = await api.get(`/api/admin/orders/${orderId}`);
@@ -122,5 +125,17 @@ export const adminAPI = {
     return api.put(`/api/admin/orders/${id}`, statusData);
   },
 
-  getItemOrderCounts: () => api.get('/api/admin/menu/order-counts'),
+  getItemOrderCounts: async (date = null) => {
+    try {
+      const url = date 
+        ? `/api/admin/menu/order-counts?date=${date}` 
+        : "/api/admin/menu/order-counts";
+        
+      const response = await api.get(url);
+      return response;
+    } catch (error) {
+      console.error("Failed to fetch item order counts:", error);
+      throw error;
+    }
+  },
 };

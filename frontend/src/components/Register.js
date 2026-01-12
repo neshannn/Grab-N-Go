@@ -1,25 +1,27 @@
-import React, { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { authAPI } from '../services/api';
-import { useToast } from './ToastProvider';
+import React, { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { authAPI } from "../services/api";
+import { useToast } from "./ToastProvider";
 
 function Register() {
   const { role } = useParams();
   const [formData, setFormData] = useState({
-    username: '',
-    email: '',
-    password: '',
-    confirmPassword: '',
-    full_name: '',
-    phone: '',
+    username: "",
+    email: "",
+    password: "",
+    confirmPassword: "",
+    full_name: "",
+    phone: "",
   });
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
   const { showToast } = useToast();
-  const [selectedRole, setSelectedRole] = useState(role === 'admin' ? 'admin' : 'customer');
-  const isAdmin = selectedRole === 'admin';
+  const [selectedRole, setSelectedRole] = useState(
+    role === "admin" ? "admin" : "customer"
+  );
+  const isAdmin = selectedRole === "admin";
 
   const handleChange = (e) => {
     setFormData({
@@ -30,16 +32,42 @@ function Register() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setError('');
-    setSuccess('');
+    setError("");
+    setSuccess("");
 
-    if (formData.password !== formData.confirmPassword) {
-      setError('Passwords do not match');
+    // Enhanced validation
+    const usernameRegex = /^[a-zA-Z0-9_]+$/;
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const phoneRegex = /^\d{10}$/;
+    const passwordRegex =
+      /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*])[A-Za-z\d!@#$%^&*]{8,}$/;
+
+    if (!usernameRegex.test(formData.username)) {
+      setError("Username can only contain letters, numbers, and underscores.");
       return;
     }
 
-    if (formData.password.length < 6) {
-      setError('Password must be at least 6 characters long');
+    if (!emailRegex.test(formData.email)) {
+      setError("Invalid email format.");
+      return;
+    }
+
+    if (formData.phone && !phoneRegex.test(formData.phone)) {
+      setError(
+        "Phone number must contain only digits and be 10 characters long."
+      );
+      return;
+    }
+
+    if (!passwordRegex.test(formData.password)) {
+      setError(
+        "Password must be at least 8 characters long and include uppercase, lowercase, a number, and a special character."
+      );
+      return;
+    }
+
+    if (formData.password !== formData.confirmPassword) {
+      setError("Passwords do not match.");
       return;
     }
 
@@ -54,16 +82,17 @@ function Register() {
         phone: formData.phone,
         role: selectedRole,
       });
-      
-      setSuccess('Registration successful! Redirecting to login...');
-      showToast('Registration successful', 'success');
+
+      setSuccess("Registration successful! Redirecting to login...");
+      showToast("Registration successful", "success");
       setTimeout(() => {
         navigate(`/login/${selectedRole}`);
       }, 2000);
     } catch (err) {
-      const msg = err.response?.data?.error || 'Registration failed. Please try again.';
+      const msg =
+        err.response?.data?.error || "Registration failed. Please try again.";
       setError(msg);
-      showToast(msg, 'error');
+      showToast(msg, "error");
     } finally {
       setLoading(false);
     }
@@ -73,33 +102,67 @@ function Register() {
     <div className="min-h-screen bg-gradient-to-br from-primary-500 via-purple-600 to-primary-700 flex items-center justify-center px-4 py-12 font-sans">
       <div className="max-w-md w-full">
         <button
-          onClick={() => navigate('/')}
+          onClick={() => navigate("/")}
           className="mb-6 flex items-center text-white hover:text-white/80 transition-colors"
         >
-          <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+          <svg
+            className="w-5 h-5 mr-2"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M15 19l-7-7 7-7"
+            />
           </svg>
           Back to role selection
         </button>
 
         <div className="bg-white rounded-2xl shadow-2xl p-8">
           <div className="text-center mb-8">
-            <div className={`w-20 h-20 ${isAdmin ? 'bg-purple-100' : 'bg-primary-100'} rounded-full flex items-center justify-center mx-auto mb-4`}>
+            <div
+              className={`w-20 h-20 ${
+                isAdmin ? "bg-purple-100" : "bg-primary-100"
+              } rounded-full flex items-center justify-center mx-auto mb-4`}
+            >
               {isAdmin ? (
-                <svg className="w-10 h-10 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                <svg
+                  className="w-10 h-10 text-purple-600"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
+                  />
                 </svg>
               ) : (
-                <svg className="w-10 h-10 text-primary-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                <svg
+                  className="w-10 h-10 text-primary-600"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"
+                  />
                 </svg>
               )}
             </div>
             <h2 className="text-3xl font-bold text-gray-900 mb-2 font-inter">
-              {isAdmin ? 'Admin Registration' : 'Customer Registration'}
+              {isAdmin ? "Admin Registration" : "Customer Registration"}
             </h2>
             <p className="text-gray-600">
-              Create your {isAdmin ? 'admin' : 'customer'} account
+              Create your {isAdmin ? "admin" : "customer"} account
             </p>
           </div>
 
@@ -117,7 +180,9 @@ function Register() {
 
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">Full Name</label>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Full Name
+              </label>
               <input
                 type="text"
                 name="full_name"
@@ -130,7 +195,9 @@ function Register() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">Username</label>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Username
+              </label>
               <input
                 type="text"
                 name="username"
@@ -143,7 +210,9 @@ function Register() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">Email</label>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Email
+              </label>
               <input
                 type="email"
                 name="email"
@@ -156,7 +225,9 @@ function Register() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">Phone</label>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Phone
+              </label>
               <input
                 type="tel"
                 name="phone"
@@ -168,7 +239,9 @@ function Register() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">Password</label>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Password
+              </label>
               <input
                 type="password"
                 name="password"
@@ -181,7 +254,9 @@ function Register() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">Confirm Password</label>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Confirm Password
+              </label>
               <input
                 type="password"
                 name="confirmPassword"
@@ -192,18 +267,24 @@ function Register() {
                 placeholder="••••••••"
               />
             </div>
-            
+
             <div className="flex items-center">
               <input
                 type="checkbox"
-                checked={selectedRole === 'admin'}
-                onChange={(e) => setSelectedRole(e.target.checked ? 'admin' : 'customer')}
+                checked={selectedRole === "admin"}
+                onChange={(e) =>
+                  setSelectedRole(e.target.checked ? "admin" : "customer")
+                }
                 className="mr-2"
-                disabled={role === 'admin'}
+                disabled={role === "admin"}
               />
               <label className="block text-sm font-medium text-gray-700">
                 Click here to register as Admin
-                {role === 'admin' && <span className="text-xs text-purple-500 ml-2">(Locked via URL)</span>}
+                {role === "admin" && (
+                  <span className="text-xs text-purple-500 ml-2">
+                    (Locked via URL)
+                  </span>
+                )}
               </label>
             </div>
 
@@ -212,20 +293,51 @@ function Register() {
               disabled={loading}
               aria-disabled={loading}
               aria-busy={loading}
-              className={`w-full ${isAdmin ? 'bg-purple-600 hover:bg-purple-700 focus-visible:ring-purple-300' : 'bg-primary-600 hover:bg-primary-700 focus-visible:ring-primary-300'} text-white font-semibold py-3 px-4 rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center shadow-md active:translate-y-[1px] focus-visible:outline-none focus-visible:ring-4`}
+              className={`w-full ${
+                isAdmin
+                  ? "bg-purple-600 hover:bg-purple-700 focus-visible:ring-purple-300"
+                  : "bg-primary-600 hover:bg-primary-700 focus-visible:ring-primary-300"
+              } text-white font-semibold py-3 px-4 rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center shadow-md active:translate-y-[1px] focus-visible:outline-none focus-visible:ring-4`}
             >
               {loading ? (
                 <>
-                  <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                  <svg
+                    className="animate-spin -ml-1 mr-3 h-5 w-5 text-white"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                  >
+                    <circle
+                      className="opacity-25"
+                      cx="12"
+                      cy="12"
+                      r="10"
+                      stroke="currentColor"
+                      strokeWidth="4"
+                    ></circle>
+                    <path
+                      className="opacity-75"
+                      fill="currentColor"
+                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                    ></path>
                   </svg>
                   Creating Account...
                 </>
               ) : (
                 <>
-                  <svg className="-ml-1 mr-2 h-5 w-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 11c1.657 0 3-1.343 3-3S13.657 5 12 5 9 6.343 9 8s1.343 3 3 3zm0 2c-3.314 0-6 2.239-6 5v1h12v-1c0-2.761-2.686-5-6-5z" />
+                  <svg
+                    className="-ml-1 mr-2 h-5 w-5 text-white"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    aria-hidden="true"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M12 11c1.657 0 3-1.343 3-3S13.657 5 12 5 9 6.343 9 8s1.343 3 3 3zm0 2c-3.314 0-6 2.239-6 5v1h12v-1c0-2.761-2.686-5-6-5z"
+                    />
                   </svg>
                   Create Account
                 </>
@@ -235,10 +347,14 @@ function Register() {
 
           <div className="mt-6 text-center">
             <p className="text-gray-600">
-              Already have an account?{' '}
-              <Link 
+              Already have an account?{" "}
+              <Link
                 to={`/login/${selectedRole}`}
-                className={`${isAdmin ? 'text-purple-600 hover:text-purple-700' : 'text-primary-600 hover:text-primary-700'} font-semibold`}
+                className={`${
+                  isAdmin
+                    ? "text-purple-600 hover:text-purple-700"
+                    : "text-primary-600 hover:text-primary-700"
+                } font-semibold`}
               >
                 Login here
               </Link>
