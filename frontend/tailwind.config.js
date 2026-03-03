@@ -16,6 +16,7 @@ module.exports = {
         inter: ['Inter', ...defaultTheme.fontFamily.sans],
       },
       colors: {
+        customOrange : '#F97315',
         // Swiggy-like orange brand
         primary: {
           50: '#FFF4EC',
@@ -28,6 +29,7 @@ module.exports = {
           700: '#BF5E0E',
           800: '#994A0A',
           900: '#7D3C08',
+          
           DEFAULT: '#FC8019',
         },
         // Zomato-like supporting red (for highlights/accents)

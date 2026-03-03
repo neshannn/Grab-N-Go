@@ -68,26 +68,23 @@ function Login({ onLogin }) {
         } else {
           navigate("/menu");
         }
-      }, 10000); 
+      }, 10000);
     } catch (err) {
       const msg =
         err.response?.data?.error || "Login failed. Please try again.";
       setError(msg);
       showToast(msg, "error");
-
-      
-    
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-primary-500 via-purple-600 to-primary-700 flex items-center justify-center px-4 py-12 font-sans">
+    <div className="min-h-screen bg-FFF4EB flex items-center justify-center px-4 py-12 font-sans">
       <div className="max-w-md w-full">
         <button
           onClick={() => navigate("/")}
-          className="mb-6 flex items-center text-white hover:text-white/80 transition-colors"
+          className="mb-6 flex items-center text-customOrange hover:text-customOrange transition-colors"
         >
           <svg
             className="w-5 h-5 mr-2"
@@ -102,10 +99,10 @@ function Login({ onLogin }) {
               d="M15 19l-7-7 7-7"
             />
           </svg>
-          Back to role selection
+          Back
         </button>
 
-        <div className="bg-white rounded-2xl shadow-2xl p-8">
+        <div className="bg-white rounded-2xl  shadow-2xl p-8">
           <div className="text-center mb-8">
             <div
               className={`w-20 h-20 ${

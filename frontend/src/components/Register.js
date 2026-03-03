@@ -1,10 +1,13 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { authAPI } from "../services/api";
 import { useToast } from "./ToastProvider";
+import $ from "jquery"; // Ensure you have jquery installed: npm install jquery
 
 function Register() {
   const { role } = useParams();
+  const formRef = useRef(null); // Reference for jQuery selection
+  
   const [formData, setFormData] = useState({
     username: "",
     email: "",
@@ -18,59 +21,65 @@ function Register() {
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
   const { showToast } = useToast();
-  const [selectedRole, setSelectedRole] = useState(
-    role === "admin" ? "admin" : "customer"
-  );
+  const [selectedRole, setSelectedRole] = useState(role === "admin" ? "admin" : "customer");
   const isAdmin = selectedRole === "admin";
 
-  const handleChange = (e) => {
-    setFormData({
-      ...formData,
-      [e.target.name]: e.target.value,
+  // --- JQUERY INSTANT VALIDATION LOGIC ---
+  useEffect(() => {
+    const $form = $(formRef.current);
+
+    const validateField = (input) => {
+      const $el = $(input);
+      const name = $el.attr("name");
+      const val = $el.val();
+      let isValid = true;
+      //let errorMsg = "";
+
+      // Rules matching your existing logic
+      const rules = {
+        full_name: /^[a-zA-Z\s]+$/.test(val) && val.trim().length >= 3,
+        username: /^[a-zA-Z0-9_]+$/.test(val) && val.length >= 3,
+        email: /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(val),
+        phone: /^\d{10}$/.test(val),
+        password: /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*])[A-Za-z\d!@#$%^&*]{8,}$/.test(val),
+        confirmPassword: val === $form.find('input[name="password"]').val()
+      };
+
+      isValid = rules[name];
+
+      // Instant UI Feedback
+      if (!isValid && val.length > 0) {
+        $el.css("border-color", "#ef4444"); // Red border
+        $el.next(".jquery-error").remove();
+        $el.after(`<span class="jquery-error text-red-500 text-xs mt-1 block">Invalid ${name.replace('_', ' ')}</span>`);
+      } else {
+        $el.css("border-color", "#10b981"); // Green border for success
+        $el.next(".jquery-error").remove();
+      }
+    };
+
+    // Trigger on keyup (while typing) and blur (leaving field)
+    $form.on("keyup blur", "input", function() {
+      validateField(this);
     });
+
+    return () => $form.off(); // Cleanup on unmount
+  }, [formData.password]); // Re-sync if password changes for confirm password check
+
+  const handleChange = (e) => {
+    setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+   
+    if ($(formRef.current).find(".jquery-error").length > 0) {
+      setError("Please correct the highlighted errors.");
+      return;
+    }
+
     setError("");
     setSuccess("");
-
-    // Enhanced validation
-    const usernameRegex = /^[a-zA-Z0-9_]+$/;
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    const phoneRegex = /^\d{10}$/;
-    const passwordRegex =
-      /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*])[A-Za-z\d!@#$%^&*]{8,}$/;
-
-    if (!usernameRegex.test(formData.username)) {
-      setError("Username can only contain letters, numbers, and underscores.");
-      return;
-    }
-
-    if (!emailRegex.test(formData.email)) {
-      setError("Invalid email format.");
-      return;
-    }
-
-    if (formData.phone && !phoneRegex.test(formData.phone)) {
-      setError(
-        "Phone number must contain only digits and be 10 characters long."
-      );
-      return;
-    }
-
-    if (!passwordRegex.test(formData.password)) {
-      setError(
-        "Password must be at least 8 characters long and include uppercase, lowercase, a number, and a special character."
-      );
-      return;
-    }
-
-    if (formData.password !== formData.confirmPassword) {
-      setError("Passwords do not match.");
-      return;
-    }
-
     setLoading(true);
 
     try {
@@ -82,28 +91,22 @@ function Register() {
         phone: formData.phone,
         role: selectedRole,
       });
-
-      setSuccess("Registration successful! Redirecting to login...");
+      setSuccess("Registration successful!");
       showToast("Registration successful", "success");
-      setTimeout(() => {
-        navigate(`/login/${selectedRole}`);
-      }, 2000);
+      setTimeout(() => navigate(`/login/${selectedRole}`), 2000);
     } catch (err) {
-      const msg =
-        err.response?.data?.error || "Registration failed. Please try again.";
-      setError(msg);
-      showToast(msg, "error");
+      setError(err.response?.data?.error || "Registration failed.");
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-primary-500 via-purple-600 to-primary-700 flex items-center justify-center px-4 py-12 font-sans">
+    <div className="min-h-screen bg-FFF4EB flex items-center justify-center px-4 py-12 font-sans">
       <div className="max-w-md w-full">
         <button
           onClick={() => navigate("/")}
-          className="mb-6 flex items-center text-white hover:text-white/80 transition-colors"
+          className="mb-6 flex items-center text-white hover:text-white/80 transition-colors "
         >
           <svg
             className="w-5 h-5 mr-2"
@@ -178,7 +181,7 @@ function Register() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form ref = {formRef} onSubmit={handleSubmit} className="space-y-5">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 Full Name

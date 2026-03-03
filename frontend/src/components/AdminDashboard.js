@@ -519,6 +519,7 @@ function MenuTab({ menuItems, categories }) {
     price: "",
     image_url: "",
     is_available: true,
+    stock_quantity: 0,
   });
   const [imageFile, setImageFile] = useState(null);
   const [error, setError] = useState("");
@@ -586,9 +587,9 @@ function MenuTab({ menuItems, categories }) {
         category_id: formData.category_id ? Number(formData.category_id) : null,
         description: formData.description.trim(),
         price: Number(formData.price),
-        // Use the captured URL (will be null if upload failed or no file selected)
         image_url: submittedImageUrl || null,
         is_available: formData.is_available,
+        stock_quantity: Number(formData.stock_quantity)
       };
 
       if (editing) {
@@ -623,7 +624,8 @@ function MenuTab({ menuItems, categories }) {
       description: item.description || "",
       price: item.price,
       image_url: item.image_url || "",
-      is_available: isAvailableBoolean, // Use the converted boolean
+      is_available: isAvailableBoolean,
+      stock_quantity: item.stock_quantity || 0,
     });
     setImageFile(null); // Clear any pending file upload
   };
@@ -734,6 +736,24 @@ function MenuTab({ menuItems, categories }) {
                   placeholder="0.00"
                 />
               </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Stock Quantity
+                </label>
+                <input
+                  type="number"
+                  name="stock_quantity"
+                  value={formData.stock_quantity}
+                  onChange={(e) =>
+                    setFormData({ ...formData, stock_quantity: e.target.value })
+                  }
+                  min="0"
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  placeholder="Available units (e.g., 50)"
+                  required
+                />
+              </div>
+
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   Image File

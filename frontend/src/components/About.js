@@ -21,8 +21,8 @@ function About({ user }) {
         <div className="absolute inset-0 bg-black/50 backdrop-brightness-75"></div>
         
         <div className="relative max-w-4xl mx-auto px-4 text-center z-10">
-          <h1 className="text-4xl sm:text-5xl lg:text-7xl font-extrabold leading-tight text-white tracking-tight drop-shadow-lg">
-            Skip the Queue. <span className="text-orange-400">Grab N Go</span> Fast.
+          <h1 className="text-4xl sm:text-5xl lg:text-7xl font-extrabold line-heading-loose text-white drop-shadow-lg">
+            Skip the Queue <br></br><span className="text-customOrange">Grab N Go</span><br></br> Fast
           </h1>
           <p className="mt-4 text-xl text-white/90 font-semibold italic tracking-tight sm:text-2xl lg:text-3xl font-medium drop-shadow-md">
           “ Turning Queues Into Clicks ”
@@ -31,7 +31,7 @@ function About({ user }) {
           <div className="mt-10 flex flex-wrap justify-center gap-4">
             <Link 
               to={user ? "/menu" : "/register/customer"} 
-              className="inline-flex items-center justify-center px-10 py-3 rounded-full bg-orange-600 hover:bg-orange-700 text-white font-bold text-lg shadow-2xl shadow-orange-500/50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-300 transition-all transform hover:scale-[1.02]"
+              className="inline-flex items-center justify-center px-10 py-3 rounded-full bg-customOrange hover:bg-orange-600 text-white font-bold text-lg shadow-2xl shadow-orange-500/50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-300 transition-all transform hover:scale-[1.02]"
             >
               Start Ordering Now
             </Link>

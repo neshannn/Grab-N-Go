@@ -88,7 +88,7 @@ const limiter = rateLimit({
 });
 
 const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
+  windowMs: 1 * 60 * 1000,
   max: 10,
   skipSuccessfulRequests: false,
 });
@@ -99,7 +99,7 @@ const orderLimiter = rateLimit({
   message: "Too many order requests, please try again later",
 });
 
-app.use(limiter);
+//app.use(limiter);
 
 const requestLogger = (req, res, next) => {
   req.startTime = Date.now();
@@ -264,6 +264,31 @@ db.getConnection((err, connection) => {
   }
 });
 
+const recordAuditLog = (req, action, entityType, entityId, oldValues = null, newValues = null) => {
+  const userId = req.user?.id || req.user?.userId || null;
+  const ipAddress = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+
+  const query = `
+      INSERT INTO audit_logs 
+      (user_id, action, entity_type, entity_id, old_values, new_values, ip_address, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
+  `;
+
+  const params = [
+      userId,
+      action,
+      entityType,
+      entityId,
+      oldValues ? JSON.stringify(oldValues) : null,
+      newValues ? JSON.stringify(newValues) : null,
+      ipAddress
+  ];
+
+  db.query(query, params, (err) => {
+      if (err) console.error("[AUDIT ERROR]:", err.message);
+  });
+};
+
 const validateRegister = [
   body("username")
     .trim()
@@ -348,6 +373,15 @@ const validateMenuItem = [
     .custom((value) => {
       if (value !== undefined && typeof value !== "boolean") {
         throw new Error("is_available must be a boolean");
+      }
+      return true;
+    }),
+    body("stock_quantity")
+    .optional()
+    .custom((value) => {
+      const num = Number(value);
+      if (isNaN(num) || num < 0) {
+        throw new Error("Stock quantity must be a valid number (min 0)");
       }
       return true;
     }),
@@ -443,32 +477,37 @@ const sendEmailNotification = async (to, subject, text) => {
   }
 };
 
-// Notify customer when their order is ready
-const notifyCustomerOrderReady = async (
-  orderId,
-  customerEmail,
-  orderNumber
-) => {
-  const subject = `Your Order #${orderNumber} is Ready!`;
+// Notify customer when their order is successfully placed
+const notifyOrderPlacement = async (customerEmail, orderNumber, totalAmount) => {
+  const subject = `Order Confirmed - Grab N Go (#${orderNumber})`;
   const text = `Hello,
 
-Your order with Order Number #${orderNumber} is now ready for pickup. Please visit the store to collect your order.
+Thank you for your order! 
 
-Thank you for choosing Grab N Go!`;
+Order Number: ${orderNumber}
+Total Amount: Rs. ${totalAmount}
+
+We have received your order and will start preparing it shortly. We will notify you once it is ready for pickup.
+
+Check your order status here: ${process.env.CORS_ORIGIN}/orders
+
+Thank you!`;
 
   try {
     await sendEmailNotification(customerEmail, subject, text);
-    console.log(`Notification sent to customer for Order #${orderNumber}`);
+    console.log(`Placement notification sent for Order #${orderNumber}`);
   } catch (error) {
-    console.error(
-      `Failed to send notification for Order #${orderNumber}:`,
-      error
-    );
+    console.error(`Failed to send placement email for #${orderNumber}:`, error);
   }
 };
 
-// Example usage: Call this function when the order status is updated to 'ready'
-// notifyCustomerOrderReady(orderId, customerEmail, orderNumber);
+const notifyCustomerOrderReady = async (orderId, email, orderNumber) => {
+  const subject = `Your Order is Ready! 🍔 (#${orderNumber})`;
+  const text = `Great news! Your order #${orderNumber} is hot and ready at the counter. Please come and pick it up. Enjoy your meal!`;
+  await sendEmailNotification(email, subject, text);
+};
+
+
 app.post("/api/payment/esewa/generate-signature", authenticateToken, (req, res) => {
   const { amount, transaction_uuid } = req.body; 
   const product_code = "EPAYTEST";
@@ -853,11 +892,12 @@ app.post(
         price,
         image_url,
         is_available,
+        stock_quantity,
       } = req.body;
 
       const query = `
-      INSERT INTO menu_items (category_id, item_name, description, price, image_url, is_available, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, NOW())
+      INSERT INTO menu_items (category_id, item_name, description, price, image_url, is_available, stock_quantity, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
     `;
 
       db.query(
@@ -869,6 +909,7 @@ app.post(
           price,
           image_url || null,
           is_available ? 1 : 0,
+          stock_quantity || 0
         ],
         (err, result) => {
           if (err) {
@@ -921,7 +962,7 @@ app.put(
   "/api/menu/:id",
   authenticateToken,
   requireRole("admin"),
-  upload.single("image"), // Add multer middleware to handle image upload
+  upload.single("image"),
   validateMenuItem,
   handleValidationErrors,
   (req, res, next) => {
@@ -931,71 +972,92 @@ app.put(
         return res.status(400).json({ error: "Invalid item ID" });
       }
 
-      const { category_id, item_name, description, price, is_available } =
-        req.body;
-      const safeAvailable = is_available ? 1 : 0;
+      // 1. Fetch the CURRENT data first to record in the audit log
+      db.query("SELECT * FROM menu_items WHERE item_id = ?", [itemId], (fetchOldErr, oldRows) => {
+        if (fetchOldErr || !oldRows[0]) {
+          return res.status(404).json({ error: "Menu item not found for auditing" });
+        }
+        const oldData = oldRows[0];
 
-      let imageUrl = null;
-      if (req.file) {
-        const protocol =
-          req.protocol === "https" ||
-          req.headers["x-forwarded-proto"] === "https"
-            ? "https"
-            : "http";
-        const host = req.get("host");
-        imageUrl = `${protocol}://${host}/uploads/menu/${req.file.filename}`;
-      }
+        const { category_id, item_name, description, price, is_available, image_url, stock_quantity } = req.body;
+        const safeAvailable = is_available ? 1 : 0;
 
-      const query = `
-        UPDATE menu_items
-        SET category_id = ?, item_name = ?, description = ?, price = ?, is_available = ?, updated_at = NOW()
-        ${imageUrl ? ", image_url = ?" : ""}
-        WHERE item_id = ?
-      `;
+        let finalImageUrl = null;
 
-      const queryParams = [
-        category_id || null,
-        item_name,
-        description || null,
-        price,
-        safeAvailable,
-        ...(imageUrl ? [imageUrl] : []),
-        itemId,
-      ];
-
-      db.query(query, queryParams, (err, result) => {
-        if (err) {
-          console.error("[DB] Menu item update error:", err.message);
-          return res.status(500).json({ error: "Failed to update menu item" });
+        // Determine if a new file was uploaded or an existing URL was provided
+        if (req.file) {
+          const protocol = req.protocol === "https" || req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
+          const host = req.get("host");
+          finalImageUrl = `${protocol}://${host}/uploads/menu/${req.file.filename}`;
+        } else if (image_url) {
+          finalImageUrl = image_url;
         }
 
-        if (result.affectedRows === 0) {
-          return res.status(404).json({ error: "Menu item not found" });
-        }
-
-        const fetchQuery = `
-          SELECT mi.*, c.category_name
-          FROM menu_items mi
-          LEFT JOIN categories c ON mi.category_id = c.category_id
-          WHERE mi.item_id = ?
+        const query = `
+          UPDATE menu_items
+          SET category_id = ?, item_name = ?, description = ?, price = ?, is_available = ?, stock_quantity = ?, updated_at = NOW()
+          ${finalImageUrl ? ", image_url = ?" : ""}
+          WHERE item_id = ?
         `;
 
-        db.query(fetchQuery, [itemId], (fErr, rows) => {
-          const updated =
-            rows && rows[0]
-              ? rows[0]
-              : { item_id: itemId, is_available: safeAvailable };
+        const queryParams = [
+          category_id || null,
+          item_name,
+          description || null,
+          price,
+          safeAvailable,
+          stock_quantity || 0,
+          ...(finalImageUrl ? [finalImageUrl] : []),
+          itemId,
+        ];
 
-          try {
-            io.to("admins").emit("menu:item:update", updated);
-            io.to("customers").emit("menu:item:update", updated);
-          } catch (_e) {
-            console.warn("[SOCKET] Failed to emit menu:item:update");
+        // 2. Perform the actual update
+        db.query(query, queryParams, (err, result) => {
+          if (err) {
+            console.error("[DB] Menu item update error:", err.message);
+            return res.status(500).json({ error: "Failed to update menu item" });
           }
 
-          res.json({
-            message: "Menu item updated successfully",
-            item: updated,
+          if (result.affectedRows === 0) {
+            return res.status(404).json({ error: "Menu item not found" });
+          }
+
+          // 3. SUCCESS: Record the Audit Log (Backend only)
+          // We pass req.body as 'newValues' and the fetched oldData as 'oldValues'
+          recordAuditLog(
+            req, 
+            'UPDATE', 
+            'menu_item', 
+            itemId, 
+            oldData, 
+            req.body
+          );
+
+          const fetchQuery = `
+            SELECT mi.*, c.category_name
+            FROM menu_items mi
+            LEFT JOIN categories c ON mi.category_id = c.category_id
+            WHERE mi.item_id = ?
+          `;
+
+          db.query(fetchQuery, [itemId], (fErr, rows) => {
+            const updated = rows && rows[0] ? rows[0] : { item_id: itemId, is_available: safeAvailable };
+
+            try {
+              const socketIo = req.app.get('io') || global.io; 
+              if (socketIo) {
+                
+                socketIo.emit("menu:item:update", updated); 
+                console.log(`[SOCKET] Broadcasted stock update for item: ${updated.item_name}`);
+              }
+            } catch (_e) {
+              console.warn("[SOCKET] Failed to broadcast stock update");
+            }
+
+            res.json({
+              message: "Menu item updated successfully",
+              item: updated,
+            });
           });
         });
       });
@@ -1325,23 +1387,18 @@ app.post(
       let finalScheduledTime = null;
       const finalOrderType = order_type === "scheduled" ? "scheduled" : "asap";
 
-      // (Existing scheduled time validation logic remains here)
+      // Scheduled time validation
       if (finalOrderType === "scheduled") {
         if (!scheduled_at) {
           return res.status(400).json({
             error: "Scheduled time is required for scheduled orders.",
           });
         }
-
         const orderDate = new Date(scheduled_at);
         const now = new Date();
-
         if (isNaN(orderDate.getTime()) || orderDate <= now) {
-          return res
-            .status(400)
-            .json({ error: "Invalid or past scheduled time." });
+          return res.status(400).json({ error: "Invalid or past scheduled time." });
         }
-
         finalScheduledTime = new Date(scheduled_at)
           .toISOString()
           .slice(0, 19)
@@ -1349,35 +1406,10 @@ app.post(
       }
 
       if (!Array.isArray(items) || items.length === 0) {
-        return res
-          .status(400)
-          .json({ error: "Order must contain at least one item" });
-      }
-
-      if (!payment_method || typeof payment_method !== "string") {
-        return res.status(400).json({ error: "Payment method is required" });
-      }
-
-      // Only validate item structure (ID, quantity), price is ignored/overwritten later
-      for (const item of items) {
-        if (
-          !Number.isInteger(item.item_id) ||
-          !Number.isInteger(item.quantity)
-        ) {
-          // Removed item.price check as it's unreliable client data
-          return res.status(400).json({
-            error: "Invalid item data (item ID or quantity missing/invalid).",
-          });
-        }
-        if (item.quantity < 1) {
-          return res
-            .status(400)
-            .json({ error: "Item quantity must be at least 1" });
-        }
+        return res.status(400).json({ error: "Order must contain at least one item" });
       }
 
       const orderNumber = "ORD" + Date.now();
-      // const total = items.reduce((sum, item) => sum + (item.price * item.quantity), 0); // REMOVED - Total will be calculated based on DB price
 
       db.getConnection((err, connection) => {
         if (err) {
@@ -1388,173 +1420,175 @@ app.post(
         connection.beginTransaction((err) => {
           if (err) {
             connection.release();
-            console.error("[DB] Transaction start error:", err.message);
             return res.status(500).json({ error: "Transaction failed" });
           }
 
-          // --- 🎯 STEP 1: Fetch and Validate Item Details from DB ---
+          // --- 🎯 STEP 1: Fetch and Validate Item Details (FIXED: Added stock_quantity) ---
           const itemIds = items.map((item) => item.item_id);
           const itemDetailsQuery = `
-          SELECT item_id, price, is_active, item_name 
-          FROM menu_items 
-          WHERE item_id IN (?)
-        `;
+            SELECT item_id, price, is_active, item_name, stock_quantity 
+            FROM menu_items 
+            WHERE item_id IN (?)
+          `;
 
           connection.query(itemDetailsQuery, [itemIds], (err, dbItems) => {
             if (err) {
               return connection.rollback(() => {
                 connection.release();
-                console.error("[DB] Item details fetch error:", err.message);
-                return res
-                  .status(500)
-                  .json({ error: "Failed to validate order items" });
+                res.status(500).json({ error: "Failed to validate order items" });
               });
             }
 
             let finalTotal = 0;
             const finalOrderItemsData = [];
-            const dbItemMap = new Map(
-              dbItems.map((item) => [item.item_id, item])
-            );
+            const dbItemMap = new Map(dbItems.map((item) => [item.item_id, item]));
 
             for (const item of items) {
               const dbItem = dbItemMap.get(item.item_id);
 
-              // 1. Check for deletion/existence
+              // Validate existence and active status
               if (!dbItem || dbItem.is_active === 0) {
                 return connection.rollback(() => {
                   connection.release();
-                  // Return a specific error message for the soft-deleted item
                   return res.status(400).json({
-                    error: `Item "${
-                      dbItem?.item_name || item.item_id
-                    }" is no longer available. Please remove it from your cart.`,
+                    error: `Item "${dbItem?.item_name || item.item_id}" is no longer available.`,
                   });
                 });
               }
 
-              // 2. Use database price (unitPrice) and calculate new total
+              // Validate Stock Quantity
+              if (dbItem.stock_quantity < item.quantity) {
+                return connection.rollback(() => {
+                  connection.release();
+                  return res.status(400).json({
+                    error: `Insufficient stock for "${dbItem.item_name}". Only ${dbItem.stock_quantity} remaining.`,
+                  });
+                });
+              }
+
               const unitPrice = dbItem.price;
               const subtotal = unitPrice * item.quantity;
               finalTotal += subtotal;
 
               finalOrderItemsData.push([
-                0, // Placeholder for orderId (updated later)
+                0, // Placeholder for orderId
                 item.item_id,
                 item.quantity,
-                unitPrice, // Use DB price
+                unitPrice,
                 subtotal,
               ]);
             }
-            // --- 🎯 END STEP 1: Validation and Total Calculation Complete ---
 
-            // --- 🎯 STEP 2: Insert Order (Now using validated finalTotal) ---
-            const orderQuery = `
-            INSERT INTO orders (user_id, order_number, total_amount, payment_method, special_instructions, status, payment_status, order_type, scheduled_at, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
-          `;
+            // --- 🎯 STEP 2: Deduct Stock levels ---
+            const updateStockPromises = items.map((item) => {
+              return new Promise((resolve, reject) => {
+                const deductQuery =
+                  "UPDATE menu_items SET stock_quantity = stock_quantity - ? WHERE item_id = ?";
+                connection.query(deductQuery, [item.quantity, item.item_id], (dErr) => {
+                  if (dErr) reject(dErr);
+                  else resolve();
+                });
+              });
+            });
 
-            connection.query(
-              orderQuery,
-              [
-                userId,
-                orderNumber,
-                finalTotal,
-                payment_method,
-                special_instructions || null,
-                ORDER_STATUS.PENDING,
-                PAYMENT_STATUS.PENDING,
-                finalOrderType,
-                finalScheduledTime,
-              ],
-              (err, orderResult) => {
-                if (err) {
-                  return connection.rollback(() => {
-                    connection.release();
-                    console.error("[DB] Order creation error:", err.message);
-                    res.status(500).json({ error: "Failed to create order" });
-                  });
-                }
-
-                const orderId = orderResult.insertId;
-
-                // 🎯 Update orderId placeholder in the final order items data
-                const orderItemsDataForInsert = finalOrderItemsData.map(
-                  (data) => {
-                    data[0] = orderId; // Set the first element (order_id) to the new orderId
-                    return data;
-                  }
-                );
-
-                // --- 🎯 STEP 3: Insert Order Items (Using server-validated data) ---
-                const orderItemsQuery =
-                  "INSERT INTO order_items (order_id, item_id, quantity, unit_price, subtotal) VALUES ?";
+            Promise.all(updateStockPromises)
+              .then(() => {
+                // --- 🎯 STEP 3: Insert Main Order ---
+                const orderQuery = `
+                  INSERT INTO orders (user_id, order_number, total_amount, payment_method, special_instructions, status, payment_status, order_type, scheduled_at, created_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+                `;
 
                 connection.query(
-                  orderItemsQuery,
-                  [orderItemsDataForInsert],
-                  (err) => {
+                  orderQuery,
+                  [
+                    userId,
+                    orderNumber,
+                    finalTotal,
+                    payment_method,
+                    special_instructions || null,
+                    ORDER_STATUS.PENDING,
+                    PAYMENT_STATUS.PENDING,
+                    finalOrderType,
+                    finalScheduledTime,
+                  ],
+                  (err, orderResult) => {
                     if (err) {
                       return connection.rollback(() => {
                         connection.release();
-                        console.error(
-                          "[DB] Order items creation error:",
-                          err.message
-                        );
-                        // This is likely a foreign key error if a soft-deleted item somehow slipped through
-                        res.status(500).json({
-                          error:
-                            "Failed to add order items (item reference error)",
-                        });
+                        res.status(500).json({ error: "Failed to create order" });
                       });
                     }
 
-                    // --- 🎯 STEP 4: Commit Transaction ---
-                    connection.commit((err) => {
+                    const orderId = orderResult.insertId;
+                    const orderItemsDataForInsert = finalOrderItemsData.map((data) => {
+                      data[0] = orderId;
+                      return data;
+                    });
+
+                    // --- 🎯 STEP 4: Insert Order Items ---
+                    const orderItemsQuery =
+                      "INSERT INTO order_items (order_id, item_id, quantity, unit_price, subtotal) VALUES ?";
+
+                    connection.query(orderItemsQuery, [orderItemsDataForInsert], (err) => {
                       if (err) {
                         return connection.rollback(() => {
                           connection.release();
-                          console.error(
-                            "[DB] Transaction commit error:",
-                            err.message
-                          );
-                          res
-                            .status(500)
-                            .json({ error: "Failed to complete order" });
+                          res.status(500).json({ error: "Failed to add order items" });
                         });
                       }
 
-                      connection.release();
+                      // --- 🎯 STEP 5: Finalize Transaction ---
+                      connection.commit((err) => {
+                        if (err) {
+                          return connection.rollback(() => {
+                            connection.release();
+                            res.status(500).json({ error: "Failed to complete order" });
+                          });
+                        }
 
-                      try {
-                        io.to("admins").emit("order:new", {
+                        connection.release();
+
+                        // Customer Notification (Non-blocking)
+                        db.query("SELECT email FROM users WHERE user_id = ?", [userId], (emailErr, results) => {
+                          if (!emailErr && results.length > 0) {
+                            notifyOrderPlacement(results[0].email, orderNumber, finalTotal);
+                          }
+                        });
+
+                        // Real-time Update
+                        try {
+                          const io = req.app.get("io") || global.io;
+                          io.to("admins").emit("order:new", {
+                            orderId,
+                            orderNumber,
+                            totalAmount: finalTotal,
+                            username: req.user.username,
+                            orderType: finalOrderType,
+                            at: Date.now(),
+                          });
+                        } catch (sErr) {
+                          console.warn("[SOCKET] Admin notification failed");
+                        }
+
+                        res.status(201).json({
+                          message: "Order placed successfully",
                           orderId,
                           orderNumber,
-                          totalAmount: finalTotal, // Use finalTotal
-                          userId,
-                          username: req.user.username,
-                          orderType: finalOrderType,
-                          scheduledAt: finalScheduledTime,
-                          at: Date.now(),
+                          totalAmount: finalTotal,
                         });
-                      } catch (_e) {
-                        console.warn("[SOCKET] Failed to emit order:new");
-                      }
-
-                      console.log(
-                        `[ORDER] New order ${orderNumber} created by user ${userId}`
-                      );
-                      res.status(201).json({
-                        message: "Order placed successfully",
-                        orderId,
-                        orderNumber,
-                        totalAmount: finalTotal,
                       });
                     });
                   }
                 );
-              }
-            );
+              })
+              .catch((err) => {
+                return connection.rollback(() => {
+                  connection.release();
+                  console.error("[DB] Stock update error:", err.message);
+                  res.status(500).json({ error: "Inventory update failed" });
+                });
+              });
           });
         });
       });
@@ -1915,125 +1949,36 @@ app.put(
   "/api/admin/orders/:id",
   authenticateToken,
   requireRole("admin"),
-  async (req, res, next) => {
-    const orderId = parseInt(req.params.id);
+  (req, res) => {
+    const orderId = req.params.id;
     const { status, payment_status } = req.body;
 
-    if (isNaN(orderId)) {
-      return res.status(400).json({ error: "Invalid order ID" });
-    }
-
-    const updates = [];
-    const values = [];
-
-    // Use the global constants for validation
-    if (
-      status &&
-      [
-        ORDER_STATUS.PENDING,
-        ORDER_STATUS.CONFIRMED,
-        ORDER_STATUS.PREPARING,
-        ORDER_STATUS.READY,
-        ORDER_STATUS.COMPLETED,
-        ORDER_STATUS.CANCELLED,
-      ].includes(status)
-    ) {
-      updates.push("status = ?");
-      values.push(status);
-    }
-
-    if (
-      payment_status &&
-      [
-        PAYMENT_STATUS.PENDING,
-        PAYMENT_STATUS.PAID,
-        PAYMENT_STATUS.REFUNDED,
-      ].includes(payment_status)
-    ) {
-      updates.push("payment_status = ?");
-      values.push(payment_status);
-    }
-
-    if (updates.length === 0) {
-      return res
-        .status(400)
-        .json({ error: "No valid fields provided for update" });
-    }
-
-    const query = `UPDATE orders SET ${updates.join(
-      ", "
-    )}, updated_at = NOW() WHERE order_id = ?`;
-    values.push(orderId);
-
-    db.query(query, values, (err, result) => {
-      if (err) {
-        console.error("[DB] Admin order update error:", err.message);
-        return res.status(500).json({ error: "Failed to update order" });
-      }
-
-      if (result.affectedRows === 0) {
-        return res.status(404).json({ error: "Order not found" });
-      }
-
-      // --- CRITICAL FIX: Fetch the full, updated order data before emitting ---
-      const fetchQuery = `
-      SELECT 
-        o.*, 
-        u.username,
-        u.email,
-        u.full_name
-      FROM orders o
-      JOIN users u ON o.user_id = u.user_id
-      WHERE o.order_id = ?
+    const updateQuery = `
+      UPDATE orders 
+      SET status = ?, payment_status = ? 
+      WHERE order_id = ?
     `;
 
+    db.query(updateQuery, [status, payment_status, orderId], (err, result) => {
+      if (err) {
+        console.error("[DB] Error updating order status:", err.message);
+        return res.status(500).json({ error: "Failed to update order status" });
+      }
+
+      // Fetch email and notify ONLY if status is 'ready'
+      const fetchQuery = `SELECT o.order_number, u.email FROM orders o JOIN users u ON o.user_id = u.user_id WHERE o.order_id = ?`;
+      
       db.query(fetchQuery, [orderId], (fetchErr, fetchResults) => {
-        if (fetchErr || fetchResults.length === 0) {
-          console.error(
-            "[DB] Failed to fetch updated order for socket:",
-            fetchErr?.message || "Not found"
-          );
-          const fallbackData = {
-            order_id: orderId,
-            status: status || req.body.status,
-            payment_status: payment_status || req.body.payment_status,
-          };
-          io.to("admins").emit("order:update", fallbackData);
-          return res.json(fallbackData);
-        }
-
-        const updatedOrderData = fetchResults[0];
-
-        // Format the data to match the frontend's expected order structure
-        const socketData = {
-          order_id: updatedOrderData.order_id,
-          order_number: updatedOrderData.order_number,
-          user_id: updatedOrderData.user_id,
-          username: updatedOrderData.username,
-          full_name: updatedOrderData.full_name,
-          total_amount: updatedOrderData.total_amount,
-          status: updatedOrderData.status,
-          payment_status: updatedOrderData.payment_status,
-          order_type: updatedOrderData.order_type,
-          scheduled_at: updatedOrderData.scheduled_at,
-          created_at: updatedOrderData.created_at, // CRITICAL: This was missing previously
-          email: updatedOrderData.email,
-        };
-
-        // Emit socket event with complete order data
-        try {
-          io.to("admins").emit("order:update", socketData);
-          if (status) {
-            io.to(`user:${socketData.user_id}`).emit(
-              "order:update",
-              socketData
-            );
+        if (!fetchErr && fetchResults.length > 0) {
+          const { order_number: orderNumber, email } = fetchResults[0];
+          
+          if (status === ORDER_STATUS.READY) {
+            notifyCustomerOrderReady(orderId, email, orderNumber);
           }
-        } catch (_e) {
-          console.warn("[SOCKET] Failed to emit complete order:update");
         }
 
-        res.json(socketData);
+        io.emit("order:updated", { orderId, status, payment_status, at: Date.now() });
+        res.json({ message: "Order updated successfully" });
       });
     });
   }
